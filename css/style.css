@@ -218,6 +218,15 @@ header .bouton { white-space: nowrap; }
   cursor: grab;
 }
 
+/* Milieu d'un côté, à faire glisser pour déplacer le côté entier : disque blanc cerclé de turquoise
+   (l'inverse d'un coin), un peu plus petit */
+.coinContour.poignee.milieu {
+  width: 18px;
+  height: 18px;
+  background: var(--surface);
+  border: 3px solid var(--accent);
+}
+
 .modeContours .pastille { display: none; }   /* pas de pastilles pendant le dessin */
 
 /* Déplacement d'une pastille : les pastilles ne réagissent plus au toucher (on touche le plan) ;
@@ -277,6 +286,7 @@ header .bouton { white-space: nowrap; }
 
 .pastille.ouverte { background: var(--statut-ouverte); }
 .pastille.levee   { background: var(--statut-levee); }
+.pastille.majPlan { background: var(--statut-maj-plan); }
 .pastille.consultation { cursor: default; }   /* ancienne version : pastille sans fiche */
 
 /* ===== Liste des remarques à droite du plan (bouton « liste ») ===== */
@@ -295,6 +305,16 @@ header .bouton { white-space: nowrap; }
 }
 
 #panneauRemarques[hidden] { display: none; }
+
+/* Vue local : nom du local au-dessus de ses remarques */
+.titrePanneau {
+  margin: 0;
+  padding: 10px 12px;
+  font-weight: var(--graisse-titre);
+  border-bottom: var(--trait-separation) solid var(--encre);
+}
+
+.titrePanneau[hidden] { display: none; }
 
 #listePanneau {
   list-style: none;
@@ -329,6 +349,7 @@ header .bouton { white-space: nowrap; }
 
 #listePanneau .numero.ouverte { background: var(--statut-ouverte); }
 #listePanneau .numero.levee   { background: var(--statut-levee); }
+#listePanneau .numero.majPlan { background: var(--statut-maj-plan); }
 
 /* Texte de la remarque : deux lignes au plus, terminé par « … » s'il est plus long */
 #listePanneau .texte {
@@ -346,8 +367,8 @@ header .bouton { white-space: nowrap; }
 #listePanneau .texte.vide { color: var(--encre-douce); }   /* remarque sans description */
 
 /* ===== Fiche remarque et fenêtre « plan » (niveau et lot) ===== */
-/* « :is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) » : la même règle vaut pour ces fenêtres */
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) {
+/* « :is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) » : la même règle vaut pour ces fenêtres */
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) {
   width: min(92vw, 420px);
   /* Centrée dans la zone visible au-dessus du clavier (variables remplies par app.js) */
   top: var(--haut-visible, 0px);
@@ -361,7 +382,7 @@ header .bouton { white-space: nowrap; }
   color: var(--encre);
 }
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport)::backdrop { background: rgba(17, 17, 17, 0.35); }
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal)::backdrop { background: rgba(17, 17, 17, 0.35); }
 
 /* PC et tablette en paysage : la fiche flotte à droite, le plan reste visible à gauche.
    Les téléphones en paysage (hauteur < 560 px) gardent la fiche au centre. */
@@ -374,7 +395,7 @@ header .bouton { white-space: nowrap; }
 
 #titreFiche:focus { outline: none; }   /* pas de cadre autour du titre quand il reçoit le focus */
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) h2 {
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) h2 {
   margin: 0 0 20px;
   padding-bottom: 12px;
   border-bottom: var(--trait-separation) solid var(--encre);
@@ -382,7 +403,7 @@ header .bouton { white-space: nowrap; }
   font-weight: var(--graisse-titre);
 }
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) label {
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -406,9 +427,9 @@ header .bouton { white-space: nowrap; }
 }
 
 /* Champs sans trait ; seul le texte de la remarque est souligné d'un trait noir */
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) textarea,
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) input,
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) select {
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) textarea,
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) input,
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) select {
   font: inherit;
   font-size: var(--taille-texte);
   color: var(--encre);
@@ -420,14 +441,14 @@ header .bouton { white-space: nowrap; }
   outline: none;
 }
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) textarea {
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) textarea {
   resize: vertical;
   border-bottom: var(--trait-champ) solid var(--encre);
 }
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) textarea:focus,
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) input:focus,
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) select:focus {
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) textarea:focus,
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) input:focus,
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) select:focus {
   border-bottom: 2px solid var(--accent);
 }
 
@@ -476,8 +497,41 @@ header .bouton { white-space: nowrap; }
   margin-bottom: 18px;
 }
 
-:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport) .grilleFiche label,
+:is(#fiche, #fichePlan, #ficheCadrage, #ficheLocaux, #ficheRapport, #ficheVueLocal) .grilleFiche label,
+.grilleFiche .ligneStatut,
 .grilleFiche .champPhotos { display: contents; }
+
+/* ===== Statut de la fiche : trois boutons, un seul enfoncé ===== */
+/* Non choisi : comme un bouton secondaire (fond blanc, bordure et texte noirs) ; choisi : couleur de
+   la pastille, texte noir en gras (jamais de blanc sur l'orange, le vert ou le turquoise) */
+.choixStatut {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choixStatut button {
+  padding: 8px 12px;
+  background: var(--bouton-texte);
+  color: var(--bouton-fond);
+  border: 1px solid var(--bouton-fond);
+  border-radius: var(--arrondi-pilule);
+  font-family: var(--police-bouton);
+  font-size: var(--taille-texte);
+  font-weight: var(--graisse-bouton);
+  line-height: 1;
+  text-transform: lowercase;
+  cursor: pointer;
+}
+
+.choixStatut button[aria-pressed="true"] {
+  color: var(--encre);
+  font-weight: var(--graisse-titre);
+}
+
+.choixStatut button[data-statut="ouverte"][aria-pressed="true"] { background: var(--statut-ouverte); border-color: var(--statut-ouverte); }
+.choixStatut button[data-statut="majPlan"][aria-pressed="true"] { background: var(--statut-maj-plan); border-color: var(--statut-maj-plan); }
+.choixStatut button[data-statut="levee"][aria-pressed="true"]   { background: var(--statut-levee); border-color: var(--statut-levee); }
 
 .grilleFiche .etiquette {
   align-self: center;

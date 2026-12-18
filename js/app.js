@@ -129,6 +129,25 @@ const FORMAT_EXPORT = "reper";
 // 8 : rapports déjà produits ; 9 : image du projet
 const VERSION_EXPORT = 9;
 
+// Statuts d'une remarque : valeur enregistrée → libellé affiché et couleur (variable de charte.css).
+// « majPlan » (mise à jour du plan) : le plan ne correspond pas à ce qui est réalisé, ou ne tient pas
+// compte des dernières modifications.
+const STATUTS = {
+  ouverte: { libelle: "ouverte", couleur: "--statut-ouverte" },
+  majPlan: { libelle: "màj plan", couleur: "--statut-maj-plan" },
+  levee: { libelle: "levée", couleur: "--statut-levee" }
+};
+const statutDe = (r) => STATUTS[r.statut] || STATUTS.ouverte;   // valeur inconnue : traitée comme ouverte
+
+// Filtre « remarques » du rapport : statuts retenus (null = toutes)
+const FILTRES_STATUT = {
+  toutes: null,
+  ouvertes: ["ouverte"],
+  nonLevees: ["ouverte", "majPlan"],
+  majPlan: ["majPlan"],
+  levees: ["levee"]
+};
+
 // Vérification simple d'une adresse électronique : « quelque chose@quelque chose.quelque chose »
 const ADRESSE_VALIDE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -151,7 +170,7 @@ const contenu = el("contenuPlan");
 const fiche = el("fiche");
 const titreFiche = el("titreFiche");
 const champTexte = el("champTexte");
-const champStatut = el("champStatut");
+const boutonsStatut = document.querySelectorAll("#champStatut button");   // ouvert, màj plan, levé
 const champNiveau = el("champNiveau");
 const champLocal = el("champLocal");
 const champLot = el("champLot");
@@ -532,18 +551,18 @@ async function ouvrirProjet(projet) {
     listePlans.append(elementVide("Aucun plan. Ajoute un PDF avec « Ajouter un plan »."));
   }
   for (const plan of plans) {
-    const ouvertes = await db.remarques
-      .where("planId").equals(plan.id)
-      .filter((r) => r.statut === "ouverte")
-      .count();
+    const statutsDuPlan = (await db.remarques.where("planId").equals(plan.id).toArray()).map((r) => r.statut);
+    const ouvertes = statutsDuPlan.filter((s) => s === "ouverte").length;
+    const aMettreAJour = statutsDuPlan.filter((s) => s === "majPlan").length;
     // Détail : indice actuel (si le PDF a déjà été remplacé), niveau et lot du plan s'il en a,
-    // puis le nombre de remarques ouvertes
+    // puis le nombre de remarques ouvertes, et « màj plan » s'il y en a
     const detail = [
       // (les anciennes versions ont pris A, B… : le plan actuel a la lettre suivante)
       plan.nombreVersions ? "indice " + lettreIndice(plan.nombreVersions + 1) : null,
       nomNiveau.get(plan.niveauId),
       nomLot.get(plan.lotId),
-      ouvertes + (ouvertes > 1 ? " remarques ouvertes" : " remarque ouverte")
+      ouvertes + (ouvertes > 1 ? " remarques ouvertes" : " remarque ouverte"),
+      aMettreAJour ? aMettreAJour + " màj plan" : null
     ].filter(Boolean).join(" · ");
 
     listePlans.append(elementListe(
@@ -766,7 +785,7 @@ function dessinerPastillePdf(page, police, x, y, diametre, remarque, rotation = 
   page.drawCircle({
     x, y,
     size: diametre / 2,   // rayon
-    color: couleurPdf(remarque.statut === "levee" ? "--statut-levee" : "--statut-ouverte")
+    color: couleurPdf(statutDe(remarque).couleur)
   });
 
   const texte = String(remarque.numero);
@@ -1256,6 +1275,11 @@ el("recadrer").addEventListener("click", recadrer);
 // Remet le plan en entier dans la zone visible. En mode contours, la barre du bas réduit cette zone :
 // le plan est alors réduit d'autant, pour que son bas ne passe pas sous la barre.
 function recadrer() {
+  // Fin de la vue local éventuelle : la liste reprend toutes les remarques du plan
+  if (localVue) {
+    localVue = null;
+    remplirListePanneau();
+  }
   panzoom.reset({ animate: false });
   const echelle = Math.min(1, cadre.clientWidth / canevas.offsetWidth, cadre.clientHeight / canevas.offsetHeight);
   if (echelle < 1) panzoom.zoom(echelle, { animate: false });
@@ -1371,6 +1395,7 @@ async function ouvrirPlan(plan, version = null) {
 
   quitterModeContours();
   finirDeplacement();
+  localVue = null;   // un autre plan s'ouvre en entier
   remarques = [];
   contoursPlan = [];
   dessinerPastilles();         // efface les pastilles du plan précédent
@@ -1457,6 +1482,122 @@ contenu.addEventListener("pointercancel", annulerAppui);
 function annulerAppui() {
   clearTimeout(minuteur);
   minuteur = null;
+}
+
+// ----- Vue local : double touche sur le plan -----
+// Deux touches brèves rapprochées sur le plan ouvrent la fenêtre « Vue local », avec le local sous le
+// doigt déjà choisi (s'il a un contour). « centrer » zoome sur ce local : son contour, ou ses pastilles
+// s'il n'a pas de contour sur ce plan. La liste des remarques se limite alors à ce local, jusqu'à
+// « recadrer » (ou un autre plan).
+const DELAI_DOUBLE_TOUCHE = 350;    // millisecondes au plus entre les deux touches
+const ECART_DOUBLE_TOUCHE = 30;     // pixels à l'écran au plus entre les deux touches
+const AIR_VUE_LOCAL_ECRAN = 0.15;   // marge autour du local à l'écran (15 % de chaque côté)
+let localVue = null;                // local dont on regarde la vue (null = plan entier)
+let toucheVue = null;               // début de la touche en cours
+let derniereTouche = null;          // touche brève précédente : moment et position
+
+contenu.addEventListener("pointerdown", (e) => {
+  toucheVue = e.isPrimary && e.target === canevas ? { x: e.clientX, y: e.clientY, temps: e.timeStamp } : null;
+});
+
+contenu.addEventListener("pointerup", (e) => {
+  if (!toucheVue || !e.isPrimary) return;
+  const breve = e.timeStamp - toucheVue.temps < DUREE_APPUI_LONG
+    && Math.hypot(e.clientX - toucheVue.x, e.clientY - toucheVue.y) <= TOLERANCE_MOUVEMENT;
+  toucheVue = null;
+  // Pas en mode contours, pendant un déplacement ou un recalage, ni sur une ancienne version
+  if (!breve || modeContours || remarqueADeplacer || versionConsultee || recalage) { derniereTouche = null; return; }
+  const double = derniereTouche && e.timeStamp - derniereTouche.temps <= DELAI_DOUBLE_TOUCHE
+    && Math.hypot(e.clientX - derniereTouche.x, e.clientY - derniereTouche.y) <= ECART_DOUBLE_TOUCHE;
+  if (double) {
+    derniereTouche = null;
+    proposerVueLocal(e.clientX, e.clientY);
+  } else {
+    derniereTouche = { x: e.clientX, y: e.clientY, temps: e.timeStamp };
+  }
+});
+
+// Fenêtre « Vue local » : liste des locaux qui ont un contour ou des remarques sur ce plan
+function proposerVueLocal(clientX, clientY) {
+  const rect = canevas.getBoundingClientRect();
+  const sous = contourSous((clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height);
+  const presents = new Set([...contoursPlan.map((c) => c.localId), ...remarques.map((r) => r.localId)]);
+  const locaux = locauxProjet.filter((l) => presents.has(l.id));
+  if (locaux.length === 0) {
+    alert("Aucun local n'a de contour ni de remarque sur ce plan.");
+    return;
+  }
+
+  const choix = el("choixVueLocal");
+  choix.replaceChildren();
+  for (const niveau of niveauxProjet) {
+    const duNiveau = locaux.filter((l) => l.niveauId === niveau.id);
+    if (duNiveau.length === 0) continue;
+    const groupe = document.createElement("optgroup");
+    groupe.label = niveau.nom;
+    for (const local of duNiveau) groupe.append(new Option(libelleLocal(local), local.id));
+    choix.append(groupe);
+  }
+  choix.value = sous ? sous.localId : (localVue || locaux[0].id);
+
+  const fenetre = el("ficheVueLocal");
+  fenetre.returnValue = "";
+  fenetre.showModal();
+  fenetre.addEventListener("close", () => {
+    if (fenetre.returnValue === "centrer" && choix.value) centrerSurLocal(choix.value);
+  }, { once: true });
+}
+
+// Zoome sur le local : zone de son contour sur ce plan, sinon de ses pastilles
+function centrerSurLocal(localId) {
+  const contour = contoursPlan.find((c) => c.localId === localId);
+  const points = contour ? contour.points : remarques.filter((r) => r.localId === localId).map((r) => [r.x, r.y]);
+  if (points.length === 0) return;
+
+  // Zone du local, en pixels du plan non zoomé ; au moins TAILLE_VUE_LOCAL_MIN du plus grand côté
+  // (une seule pastille sans contour ne donne pas de zone)
+  const largeur = canevas.offsetWidth;
+  const hauteur = canevas.offsetHeight;
+  const minimum = TAILLE_VUE_LOCAL_MIN * Math.max(largeur, hauteur);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const centre = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];   // en proportion
+  const zoneL = Math.max(minimum, (Math.max(...xs) - Math.min(...xs)) * largeur);
+  const zoneH = Math.max(minimum, (Math.max(...ys) - Math.min(...ys)) * hauteur);
+
+  // Zoom pour que la zone, avec de l'air, remplisse la partie visible du plan
+  const air = 1 + 2 * AIR_VUE_LOCAL_ECRAN;
+  const zoom = Math.min(ZOOM_MAX, cadre.clientWidth / (zoneL * air), cadre.clientHeight / (zoneH * air));
+
+  // Déplacement à donner à Panzoom, calculé (et non mesuré à l'écran : Panzoom n'applique ses
+  // changements qu'à l'affichage suivant, une mesure tout de suite après verrait encore l'ancienne vue).
+  // Panzoom transforme le plan par « scale(zoom) translate(dx, dy) » autour de son milieu : un point
+  // situé à p (pixels du plan non zoomé, depuis son coin) arrive à l'écran à
+  //   milieu du plan non zoomé + zoom × (p − milieu du plan + déplacement).
+  // On veut qu'il arrive au milieu de la zone visible, d'où le déplacement ci-dessous.
+  // offsetLeft / offsetTop : positions avant transformation, que Panzoom ne modifie pas.
+  panzoom.zoom(zoom, { animate: false });
+  const zoomObtenu = panzoom.getScale();   // Panzoom a pu le limiter (entre 0,5 et ZOOM_MAX)
+  const milieuPlan = [contenu.offsetWidth / 2, contenu.offsetHeight / 2];
+  // (positions comptées depuis le même ancêtre, sauf si la zone visible est elle-même cet ancêtre)
+  const depuisVue = contenu.offsetParent === cadre ? [0, 0] : [cadre.offsetLeft, cadre.offsetTop];
+  const milieuPlanDansVue = [
+    contenu.offsetLeft - depuisVue[0] + milieuPlan[0],
+    contenu.offsetTop - depuisVue[1] + milieuPlan[1]
+  ];
+  const milieuVue = [cadre.clientWidth / 2, cadre.clientHeight / 2];
+  const point = [
+    canevas.offsetLeft + centre[0] * canevas.offsetWidth,
+    canevas.offsetTop + centre[1] * canevas.offsetHeight
+  ];
+  panzoom.pan(
+    (milieuVue[0] - milieuPlanDansVue[0]) / zoomObtenu - (point[0] - milieuPlan[0]),
+    (milieuVue[1] - milieuPlanDansVue[1]) / zoomObtenu - (point[1] - milieuPlan[1]),
+    { animate: false }
+  );
+
+  localVue = localId;
+  remplirListePanneau();
 }
 
 // ----- Création d'une remarque -----
@@ -1729,7 +1870,7 @@ function dessinerContours() {
   boutonAnnulerPoint.hidden = coinsEnCours.length === 0;
   boutonEffacerContour.hidden = coinsEnCours.length > 0 || !dejaDessine;
   aideContours.textContent = dejaDessine && coinsEnCours.length === 0
-    ? "Fais glisser un coin pour le déplacer, ou touche les coins d'un nouveau contour pour le remplacer."
+    ? "Fais glisser un coin, ou le milieu d'un côté pour déplacer tout le côté ; ou touche les coins d'un nouveau contour pour le remplacer."
     : "Touche chaque coin du local, puis à nouveau le premier pour fermer.";
   if (!modeContours) return;
 
@@ -1751,16 +1892,32 @@ function dessinerContours() {
     }
     contenu.append(nom);
 
-    // Contour du local choisi : mis en évidence, avec ses coins à faire glisser
+    // Contour du local choisi : mis en évidence, avec ses coins à faire glisser, et une poignée au
+    // milieu de chaque côté pour déplacer le côté entier
     if (contour.localId === choixLocalContour.value && coinsEnCours.length === 0) {
       polygone.classList.add("choisi");
+      const coins = [];
+      const milieux = [];
+      // Remet le polygone, le n° et les poignées à jour pendant un glissement (sans tout redessiner,
+      // ce qui ferait perdre la poignée sous le doigt)
+      const actualiser = () => {
+        polygone.setAttribute("points", texteDesPoints(contour.points));
+        placer(nom, [moyenne(contour.points, 0), moyenne(contour.points, 1)]);
+        coins.forEach((poignee, i) => placer(poignee, contour.points[i]));
+        milieux.forEach((poignee, i) => placer(poignee, milieuDuCote(contour.points, i)));
+      };
       contour.points.forEach((point, indice) => {
         const poignee = document.createElement("span");
         poignee.className = "coinContour poignee panzoom-exclude";   // « panzoom-exclude » : ne déplace pas le plan
-        placer(poignee, point);
-        poignee.addEventListener("pointerdown", (e) => deplacerCoin(e, contour, indice, polygone, poignee, nom));
-        contenu.append(poignee);
+        poignee.addEventListener("pointerdown", (e) => deplacerCoin(e, contour, indice, poignee, actualiser));
+        coins.push(poignee);
+        const milieu = document.createElement("span");
+        milieu.className = "coinContour poignee milieu panzoom-exclude";
+        milieu.addEventListener("pointerdown", (e) => deplacerCote(e, contour, indice, milieu, actualiser));
+        milieux.push(milieu);
       });
+      contenu.append(...milieux, ...coins);   // coins au-dessus : sur un petit côté, le coin l'emporte
+      actualiser();
     }
   }
 
@@ -1797,7 +1954,54 @@ function choisirParLeNumero(nom, localId) {
 
 // Fait glisser un coin d'un contour existant ; le contour est enregistré quand on lâche.
 // Une touche brève sur un coin, sans glisser, commence un nouveau contour comme ailleurs sur le plan.
-function deplacerCoin(e, contour, indice, polygone, poignee, nom) {
+function deplacerCoin(e, contour, indice, poignee, actualiser) {
+  suivreGlissement(e, contour, poignee, (ev) => {
+    const rect = canevas.getBoundingClientRect();
+    contour.points[indice] = [borne((ev.clientX - rect.left) / rect.width), borne((ev.clientY - rect.top) / rect.height)];
+    actualiser();
+  });
+}
+
+// Fait glisser un côté entier (poignée au milieu du côté « indice », qui va du coin « indice » au
+// suivant) : ses deux coins bougent ensemble, parallèlement au côté, seulement perpendiculairement à
+// lui. Les côtés voisins s'allongent ou raccourcissent ; un angle droit reste droit.
+// Le calcul se fait à l'écran (en pixels) : en proportion, un plan plus large que haut fausserait
+// la perpendiculaire.
+function deplacerCote(e, contour, indice, poignee, actualiser) {
+  const suivant = (indice + 1) % contour.points.length;
+  const depart = [contour.points[indice], contour.points[suivant]];   // coins au début du glissement
+  const debut = { x: e.clientX, y: e.clientY };
+  suivreGlissement(e, contour, poignee, (ev) => {
+    const rect = canevas.getBoundingClientRect();
+    // Perpendiculaire au côté, de longueur 1, en pixels
+    const cx = (depart[1][0] - depart[0][0]) * rect.width;
+    const cy = (depart[1][1] - depart[0][1]) * rect.height;
+    const longueur = Math.hypot(cx, cy) || 1;
+    const [nx, ny] = [-cy / longueur, cx / longueur];
+    // Part du mouvement du doigt qui suit cette perpendiculaire
+    const avance = (ev.clientX - debut.x) * nx + (ev.clientY - debut.y) * ny;
+    const [dx, dy] = [avance * nx / rect.width, avance * ny / rect.height];
+    contour.points[indice] = [borne(depart[0][0] + dx), borne(depart[0][1] + dy)];
+    contour.points[suivant] = [borne(depart[1][0] + dx), borne(depart[1][1] + dy)];
+    actualiser();
+  });
+}
+
+// Milieu du côté « indice » (du coin « indice » au suivant)
+function milieuDuCote(points, indice) {
+  const [a, b] = [points[indice], points[(indice + 1) % points.length]];
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+// Position ramenée dans le plan (0 à 1), arrondie
+function borne(valeur) {
+  return arrondi(Math.min(1, Math.max(0, valeur)));
+}
+
+// Suit le doigt sur une poignée : « bouger » est appelé à chaque mouvement, au-delà d'un petit seuil ;
+// le contour est enregistré quand on lâche. Une touche brève, sans glisser, commence un nouveau
+// contour comme ailleurs sur le plan.
+function suivreGlissement(e, contour, poignee, bouger) {
   if (!e.isPrimary) return;
   e.stopPropagation();   // ni déplacement du plan, ni nouveau coin
   poignee.setPointerCapture(e.pointerId);
@@ -1806,14 +2010,8 @@ function deplacerCoin(e, contour, indice, polygone, poignee, nom) {
 
   const suivre = (ev) => {
     if (!deplace && Math.hypot(ev.clientX - depart.x, ev.clientY - depart.y) <= TOLERANCE_MOUVEMENT) return;
-    const rect = canevas.getBoundingClientRect();
-    const borne = (v) => arrondi(Math.min(1, Math.max(0, v)));
-    contour.points[indice] = [borne((ev.clientX - rect.left) / rect.width), borne((ev.clientY - rect.top) / rect.height)];
     deplace = true;
-    // Mise à jour directe (sans tout redessiner, ce qui ferait perdre la poignée sous le doigt)
-    polygone.setAttribute("points", texteDesPoints(contour.points));
-    placer(poignee, contour.points[indice]);
-    placer(nom, [moyenne(contour.points, 0), moyenne(contour.points, 1)]);
+    bouger(ev);
   };
   const lacher = async (ev) => {
     poignee.removeEventListener("pointermove", suivre);
@@ -1940,7 +2138,7 @@ async function ouvrirFiche(remarque, nouvelle) {
 
   titreFiche.textContent = "Remarque n° " + remarque.numero;
   champTexte.value = remarque.texte;
-  champStatut.value = remarque.statut;
+  choisirStatut(STATUTS[remarque.statut] ? remarque.statut : "ouverte");
   champDate.value = remarque.date;
 
   // Choix proposés, relus à chaque ouverture (ils ont pu changer sur les écrans Locaux et Lots)
@@ -1973,6 +2171,21 @@ async function ouvrirFiche(remarque, nouvelle) {
   fiche.showModal();
 }
 
+// Statut : trois boutons, un seul enfoncé (aria-pressed), coloré comme la pastille
+function choisirStatut(statut) {
+  for (const bouton of boutonsStatut) {
+    bouton.setAttribute("aria-pressed", String(bouton.dataset.statut === statut));
+  }
+}
+
+function statutChoisi() {
+  return [...boutonsStatut].find((b) => b.getAttribute("aria-pressed") === "true")?.dataset.statut || "ouverte";
+}
+
+for (const bouton of boutonsStatut) {
+  bouton.addEventListener("click", () => choisirStatut(bouton.dataset.statut));
+}
+
 // Local : liste réduite aux locaux du niveau choisi, chacun affiché avec son n°
 function remplirLocaux(localId) {
   const niveauId = champNiveau.value;
@@ -2002,7 +2215,7 @@ fiche.addEventListener("close", async () => {
   // « déplacer » enregistre d'abord la fiche, comme « enregistrer »
   if (action === "enregistrer" || action === "deplacer") {
     remarque.texte = champTexte.value.trim();
-    remarque.statut = champStatut.value;
+    remarque.statut = statutChoisi();
     remarque.niveauId = champNiveau.value || null;   // choix « — » = non renseigné
     remarque.localId = champLocal.value || null;
     remarque.lotId = champLot.value || null;
@@ -2523,7 +2736,15 @@ el("boutonListe").addEventListener("click", () => {
 function remplirListePanneau() {
   const liste = el("listePanneau");
   liste.replaceChildren();
-  const triees = [...remarques].sort((a, b) => a.numero - b.numero);
+  // Vue local : seulement les remarques de ce local, sous un titre qui le rappelle
+  const local = localVue && locauxProjet.find((l) => l.id === localVue);
+  const titre = el("titrePanneau");
+  titre.hidden = !local;
+  if (local) {
+    const niveau = niveauxProjet.find((n) => n.id === local.niveauId);
+    titre.textContent = [niveau?.nom, libelleLocal(local)].filter(Boolean).join(" · ");
+  }
+  const triees = remarques.filter((r) => !local || r.localId === local.id).sort((a, b) => a.numero - b.numero);
   for (const r of triees) {
     const ligne = document.createElement("li");
     const numero = document.createElement("span");
@@ -2672,7 +2893,10 @@ ficheRapport.addEventListener("close", () => {
   if (ficheRapport.returnValue !== "produire") return;
   produireRapport({
     parLocal: el("champTypeRapport").value === "local",
-    seulementOuvertes: champStatutRapport.value === "ouvertes",
+    statuts: FILTRES_STATUT[champStatutRapport.value] || null,   // null = toutes
+    texteStatuts: champStatutRapport.value === "toutes"
+      ? "Toutes (ouvertes, màj plan et levées)"
+      : champStatutRapport.selectedOptions[0].text,
     niveauId: champNiveauRapport.value || null,   // « — » = pas de filtre
     localId: champLocalRapport.value || null,
     lotId: champLotRapport.value || null,
@@ -2697,7 +2921,7 @@ async function produireRapport(filtres) {
     const ceDe = parId(listesRapport.ce);
 
     const choisies = (await db.remarques.where("projetId").equals(projetId).toArray())
-      .filter((r) => (!filtres.seulementOuvertes || r.statut === "ouverte")
+      .filter((r) => (!filtres.statuts || filtres.statuts.includes(r.statut))
         && (!filtres.niveauId || r.niveauId === filtres.niveauId)
         && (!filtres.localId || r.localId === filtres.localId)
         && (!filtres.lotId || r.lotId === filtres.lotId)
@@ -2893,10 +3117,10 @@ async function pageDeGarde(mise, filtres, choisies, { niveauDe, localDe, lotDe, 
   ecrireTitre(mise, "Rapport de chantier", 26, true);
 
   // Comme la fiche : étiquette noire à gauche, valeur à droite
-  const ouvertes = choisies.filter((r) => r.statut === "ouverte").length;
-  const levees = choisies.length - ouvertes;
+  const combien = (statut) => choisies.filter((r) => statutDe(r) === STATUTS[statut]).length;
   const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
-  let texteNombre = `${pluriel(choisies.length, "remarque")} : ${pluriel(ouvertes, "ouverte")}, ${pluriel(levees, "levée")}`;
+  let texteNombre = `${pluriel(choisies.length, "remarque")} : ${pluriel(combien("ouverte"), "ouverte")}, `
+    + `${combien("majPlan")} màj plan, ${pluriel(combien("levee"), "levée")}`;
   // Nouvelles = jamais présentes dans un rapport précédent (rien à préciser pour le premier rapport)
   if (filtres.numeroRapport > 1) texteNombre += `, dont ${pluriel(filtres.nombreNouvelles, "nouvelle")}`;
   grilleRapport(mise, [
@@ -2904,7 +3128,7 @@ async function pageDeGarde(mise, filtres, choisies, { niveauDe, localDe, lotDe, 
     ["date", [{ texte: formaterDate(aujourdhui()) }]],
     ["rapport", [{ texte: "n° " + filtres.numeroRapport }]],
     ["type", [{ texte: filtres.parLocal ? "Par local" : "Général" }]],
-    ["remarques", [{ texte: filtres.seulementOuvertes ? "Ouvertes seulement" : "Toutes (ouvertes et levées)" }]],
+    ["remarques", [{ texte: filtres.texteStatuts }]],
     filtres.niveauId && ["niveau", [{ texte: niveauDe.get(filtres.niveauId).nom }]],
     filtres.localId && ["local", [{ texte: libelleLocal(localDe.get(filtres.localId)) }]],
     filtres.lotId && ["lot", [{ texte: libelleLot(lotDe.get(filtres.lotId)).replace(/^lot /, "") }]],
@@ -2917,7 +3141,7 @@ async function pageDeGarde(mise, filtres, choisies, { niveauDe, localDe, lotDe, 
   // Légende des pastilles, sur une ligne
   placeRapport(mise, 20);
   let x = MARGE;
-  for (const [statut, texte] of [["ouverte", "ouverte"], ["levee", "levée"]]) {
+  for (const [statut, { libelle: texte }] of Object.entries(STATUTS)) {
     dessinerPastillePdf(mise.page, mise.texteGras, x + PASTILLE_RAPPORT / 2, mise.y - 8, PASTILLE_RAPPORT, { statut, numero: "" });
     ecrireTexte(mise, texte, x + PASTILLE_RAPPORT + 6, mise.y - 11.5, 10.5);
     x += PASTILLE_RAPPORT + 6 + mise.texte.widthOfTextAtSize(texte, 10.5) + 24;
@@ -3130,12 +3354,14 @@ async function ligneRemarque(mise, r, lieu, chapitre, photos) {
   placeRapport(mise, 17 + lignes.length * 13.5 + 6);
   const haut = mise.y;
   ecrireNumero(mise, r, haut - 10.5);
-  const droite = (r.statut === "levee" ? "levée" : "ouverte") + (r.date ? " · " + formaterDate(r.date) : "");
+  const droite = statutDe(r).libelle + (r.date ? " · " + formaterDate(r.date) : "");
   const largeurDroite = mise.etiquette.widthOfTextAtSize(droite, 9.5);
   // Deux colonnes, alignées d'une remarque à l'autre : le lieu (gras), puis le chapitre ; chacun coupé
   // à sa largeur s'il est trop long
   // (place réservée à droite : la plus longue mention possible, pour que la colonne ne bouge pas)
-  const dispo = largeurTexte - mise.etiquette.widthOfTextAtSize("ouverte · 00/00/0000", 9.5) - 12;
+  const plusLongue = Math.max(...Object.values(STATUTS).map((s) =>
+    mise.etiquette.widthOfTextAtSize(s.libelle + " · 00/00/0000", 9.5)));
+  const dispo = largeurTexte - plusLongue - 12;
   const xChapitre = xTexte + dispo / 2;
   const premiereLigne = (texte, police, largeur) => couperLignes(texte, police, 10.5, largeur)[0] || "";
   if (lieu || !chapitre) {
@@ -3224,7 +3450,7 @@ function ecrireNumero(mise, r, ligneDeBase) {
     x: MARGE + DIAMETRE_PUCE / 2,
     y: ligneDeBase + mise.texteGras.heightAtSize(10.5, { descender: false }) / 2,
     size: DIAMETRE_PUCE / 2,
-    color: couleurPdf(r.statut === "levee" ? "--statut-levee" : "--statut-ouverte")
+    color: couleurPdf(statutDe(r).couleur)
   });
   ecrireTexte(mise, String(r.numero), MARGE + DIAMETRE_PUCE + 4, ligneDeBase, 10.5, mise.texteGras);
 }

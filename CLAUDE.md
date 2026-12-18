@@ -159,7 +159,9 @@ Décisions à respecter :
   suppression (compteur `dernierNumero` sur le projet, consommé à l'enregistrement). Elle sert à compter
   les remarques et à les situer sur le plan ; elle est **indépendante des locaux** et des **trous** dans
   la suite sont normaux.
-- `statut` : `"ouverte"` ou `"levee"`.
+- `statut` : `"ouverte"`, `"majPlan"` (mise à jour du plan : le plan ne tient pas compte des dernières
+  modifications ou de ce qui est réellement réalisé ; depuis le 18/12/2026) ou `"levee"`. Libellés et
+  couleurs dans la table `STATUTS` de `app.js` (une valeur inconnue est traitée comme ouverte).
 - `date` : date de constat (AAAA-MM-JJ, date locale), remplie avec la date du jour.
 - Suppressions en cascade dans une **transaction** (jamais de remarques ni de photos orphelines).
 - **Rapports produits** : chaque rapport produit (PDF téléchargé) est mémorisé dans `rapports` avec son
@@ -194,7 +196,8 @@ Décisions à respecter :
    versions** en retrait (« indice A · remplacé le … », de la plus récente à la plus ancienne), qu'on
    ouvre en les touchant, « PDF » et « supprimer » ; boutons « rapport », « locaux » et « lots ».
    - **Rapport** : fenêtre `ficheRapport` : « type » (général / par local), « remarques » (toutes /
-     ouvertes seulement), niveau, local
+     ouvertes seulement / ouvertes et màj plan / màj plan seulement / levées seulement :
+     `FILTRES_STATUT`), niveau, local
      (réduit au niveau), lot, chapitre (réduit au lot, **sans** choix d'office : un lot seul = tout le
      lot), « ordre » : **« Nouvelles d'abord, puis rappel »** (choix d'office) = dans chaque liste du
      rapport (par plan, par local, sans local), d'abord les remarques jamais rapportées, par n° ; puis
@@ -218,7 +221,16 @@ Décisions à respecter :
      CE avec son sous-traitant ; « modifier » demande le nom puis l'adresse électronique.
 3. **Plan** : affichage du PDF (page 1), zoom (jusqu'à `ZOOM_MAX` = 10 fois ; molette : `PAS_MOLETTE`), appui long (600 ms) pour poser une remarque, pastilles
    cliquables ouvrant la fiche remarque (`<dialog>`). En-tête toujours sur une ligne : « liste »,
-   « contours », « recadrer » (remet le plan en entier dans la zone visible, barre des contours comprise).
+   « contours », « recadrer » (remet le plan en entier dans la zone visible, barre des contours comprise,
+   et termine la vue local).
+   - **Vue local** : **double touche** sur le plan (deux touches brèves, `DELAI_DOUBLE_TOUCHE` 350 ms et
+     `ECART_DOUBLE_TOUCHE` 30 px au plus ; pas en mode contours, déplacement, recalage ni ancienne
+     version) → fenêtre `ficheVueLocal` « Centrer sur ce local ? » avec la liste des locaux qui ont un
+     contour ou des remarques sur ce plan, le local sous le doigt choisi d'office. « centrer »
+     (`centrerSurLocal`) zoome sur son contour, sinon sur ses pastilles (zone d'au moins
+     `TAILLE_VUE_LOCAL_MIN`, air `AIR_VUE_LOCAL_ECRAN`) ; la liste des remarques ne montre alors que ce
+     local, sous son nom (`titrePanneau`), jusqu'à « recadrer » ou un autre plan (`localVue`). Les
+     pastilles des autres locaux restent sur le plan.
    - **Liste des remarques** (bouton « liste », enfoncé = affichée) : panneau à droite du plan
      (`panneauRemarques`), par n° : rond de la couleur du statut avec le n°, puis la description sur
      **deux lignes au plus** (« … » au-delà). Toucher une ligne ouvre la fiche (sauf pendant un
@@ -237,7 +249,9 @@ Décisions à respecter :
      premier coin à `DISTANCE_ACCROCHE` pixels près (dernier côté droit) ; toucher à nouveau le premier coin (à `DISTANCE_FERMETURE` près, 3 coins au moins) ferme
      et enregistre le contour, puis passe au local suivant sans contour. **Local déjà dessiné choisi** :
      son contour est mis en évidence et ses coins deviennent des poignées à **faire glisser** (enregistré
-     au lâcher ; une touche brève sur un coin commence un nouveau contour) ; redessiner entièrement
+     au lâcher ; une touche brève sur un coin commence un nouveau contour) ; une **poignée au milieu de
+     chaque côté** (disque blanc cerclé de turquoise, `deplacerCote`) déplace le côté entier
+     perpendiculairement à lui-même, ses deux coins ensemble (calcul en pixels d'écran) ; redessiner entièrement
      demande confirmation. N° du local : disque turquoise, chiffres noirs. Les pastilles sont cachées pendant le dessin ; les contours (calque SVG
      `calqueContours`, n° du local au milieu) ne sont visibles **qu'en mode contours**.
    - **Ancienne version** (`versionConsultee`, ouverte depuis la liste des plans) : titre « nom · indice A »,
@@ -252,7 +266,8 @@ Décisions à respecter :
 
 Fiche remarque : « description » (étiquette au-dessus du champ), puis une grille à deux colonnes
 (`grilleFiche`) : « statut », « niveau », « local », « lot », « chapitre » et « date » avec l'étiquette et
-le champ sur la même ligne ; « photos » (étiquette, vignettes en dessous). Les étiquettes ont la largeur de
+le champ sur la même ligne ; « statut » = **trois boutons** « ouvert », « màj plan », « levé » (un seul
+enfoncé, `aria-pressed` ; enfoncé = couleur de la pastille, texte noir en gras ; sinon blanc bordé de noir) ; « photos » (étiquette, vignettes en dessous). Les étiquettes ont la largeur de
 la plus longue. Listes déroulantes avec un premier choix « — » (non renseigné) : « local » réduit aux
 locaux du niveau (affichés « n° · nom ») ; « chapitre » = **CE**, réduit aux CE du lot, choisi d'office
 si le lot n'en a qu'un. Changer de niveau ou de lot vide le choix qui en dépend. Les entreprises
@@ -348,7 +363,7 @@ Les **valeurs** sont dans `css/charte.css` (variables CSS) ; `css/style.css` les
 Palette AASA (couleurs de signalement, pas de décor) :
 - `#EE9227` orange → remarque **ouverte**
 - `#95C25B` vert → remarque **levée**
-- `#23A9A7` turquoise → accent (soulignement du champ en saisie)
+- `#23A9A7` turquoise → remarque **màj plan** ; accent (soulignement du champ en saisie, contours)
 - `#97D9DB` turquoise clair → en réserve (sélection, filtre actif)
 
 Lisibilité en plein soleil : **jamais de texte blanc sur l'orange, le vert ou le turquoise** (contraste
@@ -474,6 +489,11 @@ Fait :
     par défaut l'entreprise du lot seule, avec la possibilité d'ajouter les sous-traitants des CE.
     Limite : une page web ne peut pas envoyer un courriel elle-même ; piste à étudier : partage du PDF
     vers l'application de messagerie (Android), adresses et texte à coller, ou envoi par un serveur (V2).
+
+16. **(fait, 18/12/2026)** Statut « màj plan » (turquoise) et statut en trois boutons dans la fiche ;
+    poignée au milieu des côtés d'un contour ; vue local par double touche. Pas de changement de
+    schéma ni de format d'export (le statut est une valeur de plus du même champ), mais une ancienne
+    version de l'application afficherait une pastille « màj plan » sans couleur.
 
 Plus tard (V2) : sauvegarde automatique dans le nuage ou sur le serveur du bureau (éventuellement via VPN),
 synchronisation entre appareils, iPhone et iPad, renommage des projets et des plans, choix de la page

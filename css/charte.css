@@ -52,6 +52,7 @@
   /* ----- Rôles des couleurs ----- */
   --statut-ouverte: var(--aasa-orange);
   --statut-levee: var(--aasa-vert);
+  --statut-maj-plan: var(--aasa-turquoise);   /* mise à jour du plan */
   --accent: var(--aasa-turquoise);   /* soulignement du champ en saisie */
   --trait-annotation: #E30613;       /* rouge des traits dessinés sur les photos */
   --selection: var(--aasa-turquoise-clair);   /* fond d'un élément choisi (contour du local à dessiner) */
